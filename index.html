@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Placing the Bottleneck: Spatial Latent Scene Representations for World Models</title>
+<meta name="description" content="A fixed scene-token bottleneck whose tokens each own a 3D cell. The same parameter-free ray-to-cell relation guides writes and reads, and makes extra memory capacity useful.">
+<meta property="og:title" content="Placing the Bottleneck">
+<meta property="og:description" content="Spatial latent scene representations for world models. Each memory token owns a 3D cell; camera rays decide where to write and where to read.">
+<meta property="og:image" content="assets/overview_figure.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231d1f24'/%3E%3Crect x='3' y='3' width='4' height='4' fill='%23d9692b'/%3E%3Crect x='9' y='3' width='4' height='4' fill='%23fff' opacity='.35'/%3E%3Crect x='3' y='9' width='4' height='4' fill='%23fff' opacity='.35'/%3E%3Crect x='9' y='9' width='4' height='4' fill='%23d9692b'/%3E%3C/svg%3E">
+<script>
+  // Saved choice first, otherwise the visitor's system setting. Runs before first paint.
+  document.documentElement.dataset.theme = localStorage.getItem("theme")
+    || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+</script>
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<aside class="rail" aria-label="Page tools">
+  <button class="theme-toggle" id="theme-toggle" aria-label="Switch between light and dark theme">
+    <svg class="moon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    <span id="theme-label"></span>
+  </button>
+  <nav aria-label="Sections">
+    <a href="#abstract-visual">Overview</a>
+    <a href="#method">Method</a>
+    <a href="#explorer">Routing</a>
+    <a href="#results">Results</a>
+    <a href="#masking">Masking</a>
+    <a href="#demo">Demo</a>
+  </nav>
+</aside>
+
+<header class="hero">
+  <p class="venue">NeurIPS 2026 Workshop · World Models in Physical AI</p>
+  <h1>Placing the Bottleneck</h1>
+  <p class="subtitle">Spatial Latent Scene Representations for World Models</p>
+  <p class="authors">
+    <span>Maciej Lewandowski<sup>1</sup></span>
+    <span>Michael Pearce<sup>2</sup></span>
+    <span>Tsun-Yi Yang<sup>2</sup></span>
+    <span>Thomas J. Cashman<sup>2</sup></span>
+  </p>
+  <p class="affiliations"><sup>1</sup>University of Manchester &nbsp;·&nbsp; <sup>2</sup>Graphcore</p>
+  <nav class="links" id="links">
+    <!-- Set data-href to publish a link; buttons without one show "soon". -->
+    <a class="button" data-href="https://arxiv.org/abs/2612.11483">Paper</a>
+    <a class="button" href="#demo">Live demo</a>
+    <a class="button" href="#bibtex">BibTeX</a>
+  </nav>
+</header>
+
+<main>
+
+<section class="wide" id="abstract-visual">
+  <div class="tldr">
+    <p>World models often suffer from geometric inconsistencies, which must be resolved before they can be used for
+    robotics or as data-generation engines. To mitigate them, recent work injects geometric information into the
+    representation, through geometry-aware attention <span class="cite">[<a href="#ref-gta">1</a>, <a href="#ref-prope">2</a>, <a href="#ref-ucpe">3</a>]</span> or explicit primitives such as
+    Gaussian splats <span class="cite">[<a href="#ref-3dgs">4</a>]</span>.</p>
+    <p>We study <em>bottleneck</em> models for novel view synthesis, which are attractive for world models because
+    their scene representation is compact <span class="cite">[<a href="#ref-scenetok">5</a>]</span>. That representation is typically a set of <em>K</em> tokens with no
+    geometric information attached: the writer and the renderer must agree, by learning alone, on where things are
+    stored. <strong>We give every token a fixed 3D cell and add a parameter-free, ray-based interaction with this
+    memory.</strong> Attaching this small amount of explicit geometry improves reconstruction substantially and makes
+    the tokens spatially interpretable: hiding tokens changes mainly the region of the scene they cover
+    (<a href="#demo">try the demo</a>).</p>
+  </div>
+  <figure class="overview">
+    <img src="assets/visual_abstract.png" width="1280" height="1536"
+         alt="Three scene-memory interfaces. (a) Highway: every context patch feature, with its camera, is passed to the decoder. (b) Bottleneck: the features are compressed into K unstructured scene tokens. (c) Proposed: the K tokens are placed on a 3D grid, and camera rays guide writes and reads.">
+    <figcaption><strong>Three scene-memory interfaces.</strong> The highway and bottleneck taxonomy follows LagerNVS <span class="cite">[<a href="#ref-lagernvs">6</a>]</span>.
+      (a) A highway preserves view-anchored context features and their camera provenance through the renderer.
+      (b) A fixed bottleneck compresses observations into a bounded set of unstructured scene tokens, removing a direct
+      geometric relation between memory slots and camera rays.
+      (c) Our spatially placed bottleneck assigns each token a fixed 3D address and uses camera rays to guide both
+      memory writes and target-view reads. The grid defines spatial extent for latent tokens and is not rendered explicitly.</figcaption>
+  </figure>
+</section>
+
+<section id="abstract">
+  <h2>Abstract</h2>
+  <p>Reliable and useful models of the physical world must preserve geometric structure as they generate
+  predictions across viewpoints. We explore scene representations that can integrate observations to satisfy
+  repeated queries under novel viewpoints, to give geometrically consistent predictions.</p>
+  <p><em>Highway</em> novel view synthesis architectures preserve observation-derived features and their camera
+  provenance, achieving strong reconstruction quality but with representation and decoder-visible context that
+  grow with the number of observations. Fixed <em>bottlenecks</em> instead compress observations into a bounded,
+  target-independent scene memory, making them attractive as compact and reusable world representations, but
+  often at the cost of reduced reconstruction quality. We investigate whether this performance gap is caused only
+  by information compression, or also by the loss of an explicit geometric relation between the scene
+  representation and the renderer.</p>
+  <p>In a scaled-down SVSM architecture, adding scene tokens to a fixed bottleneck provides modest performance
+  gains: the gap remains 1.5 dB even with as many tokens as the highway. We then propose a spatially placed
+  bottleneck variant of SceneTok, in which each latent slot is assigned a 3D region. A shared parameter-free
+  relation between patch-centre rays and latent cells guides both context-to-memory writes and memory-to-target
+  reads. On CLEVR-TR, spatial placement makes additional memory capacity substantially more useful: in a model
+  with 500 scene tokens, spatial placement improves mean-scene PSNR by 3.65 dB. The resulting memory supports
+  localized scene edits: masking geometry-selected groups of cells produces spatially concentrated changes in the
+  rendered scene. On MultiShapeNet, the spatial variant improves six matched model-scale and memory-capacity
+  configurations by 0.70–1.08 dB.</p>
+</section>
+
+
+<section id="method">
+  <h2>Method</h2>
+  <p>Each memory token <span class="tex">z_k</span> is assigned a fixed axis-aligned cell with centre
+  <span class="tex">\mu_k</span> and half-sizes <span class="tex">H=\operatorname{diag}(h_x,h_y,h_z)</span>.
+  A patch <span class="tex">u</span> is represented by one ray <span class="tex">(o_u, r_u)</span> through its centre.
+  We measure the distance from the ray to the cell centre in the cell's own normalized coordinates, with
+  <span class="tex">A = H/\sqrt{3}</span>:</p>
+  <div class="tex display">
+    \begin{gathered}
+    y_{u,k}=A^{-1}(o_u-\mu_k),\qquad v_{u,k}=A^{-1}r_u,\\[4pt]
+    \tau^\star_{u,k}=\max\!\Big(0,\,-\frac{y_{u,k}^{\mathsf T}v_{u,k}}{\max(\lVert v_{u,k}\rVert_2^2,\,\varepsilon)}\Big),\qquad
+    d_{u,k}^2=\lVert y_{u,k}+\tau^\star_{u,k}v_{u,k}\rVert_2^2 .
+    \end{gathered}
+  </div>
+  <p>Each attention row is measured relative to its best match, so the best key always has zero mismatch.
+  In the <strong>writer</strong>, memory tokens are queries and context patches <span class="tex">i</span> are keys;
+  in the <strong>reader</strong>, target patches <span class="tex">q</span> are queries and memory tokens are keys:</p>
+  <div class="tex display">
+    \delta^{\mathrm W}_{k,i}=\sqrt{d_{i,k}^2-\min_{i'}d_{i',k}^2},\qquad
+    \delta^{\mathrm R}_{q,k}=\sqrt{d_{q,k}^2-\min_{k'}d_{q,k'}^2}.
+  </div>
+  <p>The mismatch becomes a soft additive bias on the ordinary content-attention logits, with a margin
+  <span class="tex">m\ge 0</span> inside which there is no penalty:</p>
+  <div class="tex display">
+    b(\delta,m)=-\min\!\Big(\tfrac12\big[\max(\delta-m,0)\big]^2,\;20\Big),\qquad
+    \widetilde a = a + b(\delta,m).
+  </div>
+  <ul class="plain">
+    <li><strong>No new parameters.</strong> At fixed <span class="tex">K</span>, the placed and unstructured models have identical learned components.</li>
+    <li><strong>Still a flat memory.</strong> The cells are a deterministic bias, not voxels or explicit scene primitives; nothing is rendered from the grid.</li>
+    <li><strong>Soft, not a mask.</strong> The bias is finite and shared across heads, so every key stays available to content attention.</li>
+  </ul>
+</section>
+
+<section class="wide" id="explorer">
+  <h2>See the routing: pick a patch, follow its ray</h2>
+  <p class="lead">This is the reader's bias from the equations above, computed live for a real test scene. Every patch of
+  the target view sends one ray into the scene; the cells it passes are the ones that patch reads from.</p>
+  <figure class="explorer">
+    <div class="explorer-stage">
+      <canvas id="explorer-canvas" aria-label="3D view of the placed scene memory: a grid of cells over the scene, two context cameras, a target camera and one target ray."></canvas>
+      <div class="explorer-hint">drag to rotate</div>
+    </div>
+    <div class="explorer-side">
+      <div class="explorer-target">
+        <div class="step"><b>1</b> Aim a ray: move your cursor over the target view</div>
+        <div class="patch-picker" id="patch-picker">
+          <img id="explorer-image" alt="Target view of a CLEVR-TR test scene" src="demo/scenes/20410/view_0.png">
+          <div class="patch-box" id="patch-box"></div>
+        </div>
+        <div class="picker-foot"><span id="patch-readout"></span><span id="tour-note">auto tour · hover to take over</span></div>
+      </div>
+      <div class="control">
+        <div class="step"><b>2</b> Change how local the routing is</div>
+        <p class="explain">The margin <span class="mono">m</span> is how much worse than the best-matching cell a cell
+        may be before reading from it is penalised, measured in cell-sized units. At <span class="mono">m = 0</span>
+        only the cells closest to the ray are free; the <i>K</i>=500 model in the paper uses
+        <span class="mono">m = 1.125</span>; at <span class="mono">m = ∞</span> there is no bias at all, which is
+        the unstructured bottleneck.</p>
+        <div class="label">Locality margin <span class="mono">m</span> = <output id="margin-value">1.125</output></div>
+        <input type="range" id="margin-slider" min="0" max="100" value="18" aria-label="Locality margin m">
+        <div class="ticks"><span>0 · sharp</span><span id="margin-note">paper setting</span><span>∞ · unstructured</span></div>
+      </div>
+      <div class="control">
+        <div class="label">Height layer</div>
+        <div class="segmented" id="layer-buttons" role="group" aria-label="Height layer shown in the top-down map"></div>
+      </div>
+      <div class="explorer-map">
+        <div class="step"><b>3</b> See which cells that patch may read</div>
+        <canvas id="explorer-map" width="300" height="300" aria-label="Top-down map of the reader bias for the chosen patch"></canvas>
+        <div class="scale"><span>read freely</span><i></i><span>suppressed</span></div>
+      </div>
+    </div>
+    <figcaption>
+      <strong>The reader's geometric bias, computed live from the paper's equations.</strong>
+      The memory is a flat <span class="mono">500 × 64</span> tensor; token <span class="mono">k</span> owns one cell of a
+      <span class="mono">10 × 10 × 5</span> grid over the scene. A target patch sends one ray from its centre. Cells near the ray
+      are read without penalty, distant cells are suppressed.
+      The writer does the same with context rays. Raise <span class="mono">m</span> and the bias fades: the model becomes an ordinary unstructured bottleneck.
+    </figcaption>
+  </figure>
+</section>
+
+<section class="wide" id="results">
+  <h2>Results</h2>
+  <div class="stats">
+    <div class="stat"><b>+3.65 dB</b><span>mean-scene PSNR from placement, larger <i>K</i>=500 model on CLEVR-TR, three seeds (34.16 → 37.81)</span></div>
+    <div class="stat"><b>29,828 / 30,000</b><span>test tasks improved, after averaging paired differences across seeds</span></div>
+    <div class="stat"><b>0</b><span>learned parameters added by placement</span></div>
+    <div class="stat"><b>+0.70 – 1.08 dB</b><span>on MultiShapeNet, in all six matched configurations</span></div>
+  </div>
+
+  <div class="cards">
+    <figure class="card">
+      <h3>Placement makes capacity useful</h3>
+      <div class="chart" id="chart-capacity"></div>
+      <figcaption>Compact SceneTok-style <span class="cite">[<a href="#ref-scenetok">5</a>]</span> model on CLEVR-TR <span class="cite">[<a href="#ref-gta">1</a>, <a href="#ref-clevr">8</a>]</span>. The unstructured memory stays near 32 dB from
+      <i>K</i>=32 to 500; the placed memory improves steadily. Error bars: s.d. over three seeds (unstructured: one seed).</figcaption>
+    </figure>
+    <figure class="card">
+      <h3>The routing is what helps</h3>
+      <div class="chart" id="chart-margin"></div>
+      <figcaption>At <i>K</i>=256, increasing the margin <span class="mono">m</span> weakens locality and reduces
+      quality towards <span class="mono">m = ∞</span>, where there is no geometric routing. Error bars: s.d. over three seeds.</figcaption>
+    </figure>
+    <figure class="card">
+      <h3>More tokens alone do not recover the highway</h3>
+      <div class="chart" id="chart-highway"></div>
+      <figcaption>Scaled-down SVSM <span class="cite">[<a href="#ref-svsm">7</a>]</span> on CLEVR-TR, with PRoPE <span class="cite">[<a href="#ref-prope">2</a>]</span> camera attention; means over three seeds, error bars and band ±1 s.d. Even with as many
+      tokens as the highway reads (<i>K</i>=1296), a linear-writer bottleneck stays 1.5 dB below it.</figcaption>
+    </figure>
+    <figure class="card">
+      <h3>The benefit transfers to MultiShapeNet</h3>
+      <table class="results">
+        <caption>Mean-scene PSNR (dB), validation split, one seed</caption>
+        <thead><tr><th>Scale</th><th>Memory</th><th><i>K</i>=600</th><th><i>K</i>=864</th><th><i>K</i>=1944</th></tr></thead>
+        <tbody>
+          <tr><td rowspan="3">~40M</td><td>Unstructured</td><td>19.43</td><td>19.54</td><td>19.59</td></tr>
+          <tr><td>Spatially placed</td><td>20.24</td><td>20.41</td><td>20.68</td></tr>
+          <tr class="gain"><td>Gain</td><td>+0.806</td><td>+0.861</td><td>+1.083</td></tr>
+          <tr><td rowspan="3">~83M</td><td>Unstructured</td><td>19.89</td><td>19.94</td><td>19.98</td></tr>
+          <tr><td>Spatially placed</td><td>20.60</td><td>20.81</td><td>21.06</td></tr>
+          <tr class="gain"><td>Gain</td><td>+0.702</td><td>+0.876</td><td>+1.080</td></tr>
+        </tbody>
+      </table>
+      <figcaption>MultiShapeNet <span class="cite">[<a href="#ref-srt">9</a>]</span> is a more varied benchmark: two model scales, three memory sizes; 150k training steps on 20% of the data.</figcaption>
+    </figure>
+  </div>
+  <p class="note">Where does the gain come from? Object foreground covers 10.39% of pixels but accounts for 65.78% of
+  the squared-error reduction; object boundaries cover 5.41% and account for 50.44%.</p>
+</section>
+
+<section class="wide" id="masking">
+  <h2>The memory is spatially organized</h2>
+  <p class="lead">If each token stores the content of its own cell, hiding a group of tokens from the renderer should
+  change only that part of the scene. We hide whole columns of the <span class="mono">10 × 10 × 5</span> grid from
+  reader attention and render again with the same noise. The same edit on the unstructured model, which has the same
+  architecture, token count and training, does nothing recognisable.</p>
+  <div class="gallery">
+    <div class="gallery-controls">
+      <div class="segmented" id="gallery-rows" role="group" aria-label="Experiment"></div>
+      <div class="segmented" id="gallery-model" role="group" aria-label="Model">
+        <button data-model="placed" class="on">Spatially placed</button>
+        <button data-model="unstructured">Unstructured</button>
+      </div>
+    </div>
+    <p class="gallery-caption" id="gallery-caption"></p>
+    <div class="gallery-grid" id="gallery-grid"></div>
+  </div>
+  <p class="note">Masking the object's cells concentrates 52.35% of the image change inside the object's
+  segmentation mask, against 8.43% for the same number of random cells and 2.55% for distant cells. This shows a
+  spatial association between content and cells; it does not imply one token per object or explicit 3D
+  reconstruction.</p>
+</section>
+
+<section class="wide band" id="demo">
+  <h2>Try it: the model runs in your browser</h2>
+  <p class="lead">The <i>K</i>=500 model from the paper has 14.4M parameters, small enough to run here.
+  Pick a scene, click cells in the top-down map to hide their tokens from the renderer, and compare.
+  Nothing is downloaded until you press the button.</p>
+
+  <div class="demo" id="demo-root">
+    <div class="demo-load" id="demo-load">
+      <div class="segmented" id="demo-model" role="group" aria-label="Model">
+        <button data-model="placed" class="on">Spatially placed</button>
+        <button data-model="unstructured">Unstructured</button>
+      </div>
+      <button class="primary" id="demo-start">Load model · 63 MB</button>
+      <span class="status" id="demo-status">Runs locally with ONNX Runtime Web, on your GPU where WebGPU is available. 25 Euler steps per image.</span>
+    </div>
+    <div class="progress" id="demo-progress" hidden><i></i></div>
+
+    <div class="demo-body">
+      <div class="demo-panel">
+        <div class="label">1 · Scene</div>
+        <div class="thumbs" id="demo-scenes"></div>
+        <div class="label">2 · Context views <span class="muted">· the two images the model sees</span></div>
+        <div class="thumbs views" id="demo-context"></div>
+        <div class="label">Target view <span class="muted">· the camera to render</span></div>
+        <div class="thumbs views" id="demo-target"></div>
+        <div class="label">Paper presets</div>
+        <div class="chips" id="demo-presets"></div>
+      </div>
+
+      <div class="demo-panel">
+        <div class="label">3 · Hide tokens <span class="muted">· click a column, or an object</span></div>
+        <div class="map-wrap"><canvas id="demo-map" width="520" height="520" aria-label="Top-down map of the memory grid. Click a cell to hide its five tokens."></canvas></div>
+        <div class="chips" id="demo-objects"></div>
+        <div class="map-foot">
+          <span id="demo-count">0 of 500 tokens hidden</span>
+          <button class="ghost" id="demo-clear">Clear</button>
+        </div>
+      </div>
+
+      <div class="demo-panel outputs">
+        <div class="label">4 · Render</div>
+        <div class="out-grid">
+          <figure><canvas id="out-gt" width="192" height="144"></canvas><figcaption>Ground truth</figcaption></figure>
+          <figure><canvas id="out-full" width="192" height="144"></canvas><figcaption>Prediction, full memory</figcaption></figure>
+          <figure><canvas id="out-masked" width="192" height="144"></canvas><figcaption>Prediction, tokens hidden</figcaption></figure>
+          <figure><canvas id="out-diff" width="192" height="144"></canvas><figcaption>Absolute difference ×4</figcaption></figure>
+        </div>
+        <div class="render-row">
+          <button class="primary" id="demo-render" disabled>Render</button>
+          <span class="status" id="demo-metrics"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="note">Hiding a token sets its attention logit to −∞ in every target-to-memory cross-attention; the stored
+  features and the sampler noise are unchanged. Preset (c) instead replaces each selected token with the token of
+  the nearest empty cell at the same height. Scenes are from the CLEVR-TR test split.</p>
+</section>
+
+<section id="limitations">
+  <h2>Limitations</h2>
+  <p>The study is limited to static synthetic scenes and fixed world-aligned layouts, and does not recover explicit
+  geometry, visibility, or object-level structure. The evaluation measures reconstruction quality and spatial
+  locality; it does not directly quantify cross-view geometric consistency. Extending spatially organized memory to
+  real and dynamic scenes, and to adaptive layouts, is future work.</p>
+</section>
+
+<section id="references">
+  <h2>References</h2>
+  <ol class="references">
+    <li id="ref-gta">T. Miyato, B. Jaeger, M. Welling, A. Geiger. <em>GTA: A Geometry-Aware Attention Mechanism for Multi-View Transformers.</em> ICLR 2024.</li>
+    <li id="ref-prope">R. Li, B. Yi, J. Liu, H. Gao, Y. Ma, A. Kanazawa. <em>Cameras as Relative Positional Encoding.</em> NeurIPS 2025.</li>
+    <li id="ref-ucpe">C. Zhang, B. Li, M. Wei, Y.-P. Cao, C. C. Gambardella, D. Phung, J. Cai. <em>Unified Camera Positional Encoding for Controlled Video Generation.</em> CVPR 2026.</li>
+    <li id="ref-3dgs">B. Kerbl, G. Kopanas, T. Leimkühler, G. Drettakis. <em>3D Gaussian Splatting for Real-Time Radiance Field Rendering.</em> ACM Transactions on Graphics 42(4), 2023.</li>
+    <li id="ref-scenetok">M. Asim, C. Wewer, J. E. Lenssen. <em>SceneTok: A Compressed, Diffusable Token Space for 3D Scenes.</em> CVPR 2026.</li>
+    <li id="ref-lagernvs">S. Szymanowicz, M. Chen, J. Wang, C. Rupprecht, A. Vedaldi. <em>LagerNVS: Latent Geometry for Fully Neural Real-time Novel View Synthesis.</em> CVPR 2026.</li>
+    <li id="ref-svsm">E. Kim, H. Ryu, T. W. Mitchel, V. Sitzmann. <em>Scaling View Synthesis Transformers.</em> CVPR 2026.</li>
+    <li id="ref-clevr">J. Johnson, B. Hariharan, L. van der Maaten, L. Fei-Fei, C. L. Zitnick, R. Girshick. <em>CLEVR: A Diagnostic Dataset for Compositional Language and Elementary Visual Reasoning.</em> arXiv:1612.06890, 2016.</li>
+    <li id="ref-srt">M. S. M. Sajjadi, H. Meyer, E. Pot, U. Bergmann, K. Greff, N. Radwan, S. Vora, M. Lučić, D. Duckworth, A. Dosovitskiy, J. Uszkoreit, T. Funkhouser, A. Tagliasacchi. <em>Scene Representation Transformer: Geometry-Free Novel View Synthesis Through Set-Latent Scene Representations.</em> CVPR 2022.</li>
+  </ol>
+</section>
+
+<section id="bibtex">
+  <h2>BibTeX</h2>
+  <div class="bibtex">
+    <button class="ghost" id="copy-bibtex">Copy</button>
+<pre id="bibtex-text">@inproceedings{lewandowski2026placing,
+  title     = {Placing the Bottleneck: Spatial Latent Scene Representations for World Models},
+  author    = {Lewandowski, Maciej and Pearce, Michael and Yang, Tsun-Yi and Cashman, Thomas J.},
+  booktitle = {NeurIPS 2026 Workshop on World Models in Physical AI},
+  year      = {2026}
+}</pre>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <p>Project page for the NeurIPS 2026 workshop paper <a href="https://arxiv.org/abs/2612.11483">arXiv:2612.11483</a>.</p>
+</footer>
+
+<script src="vendor/katex/katex.min.js"></script>
+<script src="vendor/ort.webgpu.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
